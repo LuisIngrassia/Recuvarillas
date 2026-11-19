@@ -79,6 +79,22 @@ function ExpenseModal({ expense, tipos, shares, onClose, onSaved }) {
   const elegido = tipos.find((tipo) => tipo.clave === form.tipo)
   const paga = quienPaga(elegido, shares)
 
+  /*
+    El flete tiene dos versiones: el que se le factura al cliente (pasamanos) y
+    el que pagamos nosotros. Se parecen tanto que es fácil cargar uno por el
+    otro, y la diferencia le mueve plata a alguien: un flete propio cargado
+    como pasamanos aparece como un descalce, y uno del cliente cargado como
+    propio le resta a la sociedad algo que pagó el cliente. Por eso, con un
+    flete elegido, se ofrece el otro al lado de «Lo paga».
+  */
+  const esFlete = (tipo) => tipo?.clave.startsWith('flete')
+  const otroFlete = esFlete(elegido)
+    ? cargables.find(
+        (tipo) =>
+          esFlete(tipo) && (tipo.paga === 'cliente') !== (elegido.paga === 'cliente'),
+      )
+    : null
+
   const handleSubmit = async (event) => {
     event.preventDefault()
 
@@ -183,6 +199,31 @@ function ExpenseModal({ expense, tipos, shares, onClose, onSaved }) {
                 className="font-semibold underline underline-offset-2"
               >
                 asignarle quién lo banca
+              </Link>
+            </>
+          )}
+          {otroFlete && (
+            <>
+              {' · '}
+              <button
+                type="button"
+                onClick={() => setForm((prev) => ({ ...prev, tipo: otroFlete.clave }))}
+                className="font-semibold text-celeste-700 underline underline-offset-2"
+              >
+                {elegido.paga === 'cliente'
+                  ? `¿Lo pagamos nosotros? Pasarlo a «${otroFlete.nombre}»`
+                  : `¿Se le factura al cliente? Pasarlo a «${otroFlete.nombre}»`}
+              </button>
+            </>
+          )}
+          {esFlete(elegido) && elegido.paga === 'cliente' && !otroFlete && (
+            <>
+              {' · '}
+              <Link
+                to="/erp/tipos-de-gasto"
+                className="font-semibold underline underline-offset-2"
+              >
+                ¿lo pagamos nosotros? Creá el tipo «Flete a nuestro cargo»
               </Link>
             </>
           )}

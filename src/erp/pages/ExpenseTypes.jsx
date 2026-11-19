@@ -356,7 +356,10 @@ export default function ExpenseTypes() {
                   el pasamanos por excelencia —se cotiza del tarifario, se le
                   factura eso al cliente y se le paga al fletero— así que tiene
                   que dar cero; si no da, Rentabilidad lo marca como un dato mal
-                  cargado. Todo esto se ve mes a mes en{' '}
+                  cargado. El flete que pagamos nosotros —bonificado, o la nafta
+                  de un viaje propio— no es pasamanos: va como «Flete a nuestro
+                  cargo», con la regla que se le ponga acá. Todo esto se ve mes a
+                  mes en{' '}
                   <Link
                     to="/erp/rentabilidad"
                     className="font-semibold underline underline-offset-2"

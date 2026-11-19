@@ -1691,6 +1691,26 @@ delete from expense_type_payers
   where tipo_id in (select id from expense_types where paga = 'cliente');
 
 /*
+  El flete que pagamos nosotros.
+
+  No todo flete es un pasamanos. A veces el envío no se le factura al cliente
+  —se le bonifica, o se aprovecha un viaje propio y se paga la nafta— y ese
+  costo sale de adentro. Cargarlo como `flete` lo haría aparecer en el control
+  del pasamanos como un flete pagado y no facturado: un descalce que no es un
+  error, sino un costo de verdad.
+
+  Va como tipo aparte y no como una opción dentro de cada gasto porque así lo
+  toma todo lo que ya existe —el reparto, la ganancia del mes, el control del
+  pasamanos— sin tocar una línea. Arranca como `proporcional`, lo paga la
+  empresa antes de repartir, y la regla se cambia desde Ajustes si se acuerda
+  otra cosa. La clave es la que generaría el ERP para ese nombre, así que si ya
+  se creó a mano desde la pantalla, esto no lo duplica.
+*/
+insert into expense_types (clave, nombre, paga, interno, activo, orden)
+values ('flete_a_nuestro_cargo', 'Flete a nuestro cargo', 'proporcional', false, true, 2)
+on conflict (clave) do nothing;
+
+/*
   Qué claves valen lo dice la tabla de tipos, no un `check`: agregar un tipo
   desde el ERP no puede requerir una migración.
 
