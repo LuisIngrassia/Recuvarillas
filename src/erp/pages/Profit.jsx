@@ -979,6 +979,49 @@ export default function Profit() {
                         </dd>
                       </div>
                     </dl>
+
+                    {/* En qué se fue: la suma de cada gasto que salió del pozo,
+                        de toda la historia. Si el pozo no llegó, lo que pusieron
+                        los socios va al lado, para que el total del tipo se vea
+                        entero. */}
+                    {total.pozo.enQue.length > 0 && (
+                      <div className="mt-3 border-t border-grafito-200 pt-2">
+                        <p className="mb-1 text-xs font-semibold text-grafito-600">
+                          En qué se gastó
+                        </p>
+                        <dl className="space-y-1 text-xs">
+                          {total.pozo.enQue.map((tipo) => (
+                            <div key={tipo.nombre} className="flex justify-between gap-3">
+                              <dt className="text-grafito-500">
+                                {tipo.nombre}
+                                {tipo.faltante >= 0.01 && (
+                                  <span className="block text-grafito-400">
+                                    {formatPesos(tipo.cubierto + tipo.faltante)} en total;{' '}
+                                    {formatPesos(tipo.faltante)} lo pusieron los socios porque
+                                    el pozo no alcanzó
+                                  </span>
+                                )}
+                              </dt>
+                              <dd className="tabular-nums text-grafito-700">
+                                {formatPesos(tipo.cubierto)}
+                              </dd>
+                            </div>
+                          ))}
+                          <div className="flex justify-between gap-3 border-t border-grafito-200 pt-1 font-semibold">
+                            <dt className="text-grafito-600">Total gastado del pozo</dt>
+                            <dd className="tabular-nums text-grafito-800">
+                              {formatPesos(total.pozo.invertido)}
+                            </dd>
+                          </div>
+                          {total.pozo.faltante >= 0.01 && (
+                            <div className="flex justify-between gap-3 text-grafito-500">
+                              <dt>Puesto por los socios cuando el pozo no alcanzó</dt>
+                              <dd className="tabular-nums">{formatPesos(total.pozo.faltante)}</dd>
+                            </div>
+                          )}
+                        </dl>
+                      </div>
+                    )}
                   </div>
 
                   {peso && peso.meses >= 2 && (

@@ -399,6 +399,14 @@ export function splitProfit(fila, shares, tipos = [], pozoEntrante = 0) {
       cubierto,
       faltante,
       saliente,
+      /* En qué se fue lo que puso el pozo, tipo por tipo, y cuánto de cada uno
+         tuvieron que poner los socios porque el pozo no llegó. */
+      porTipo: delPozo.map((gasto) => ({
+        clave: gasto.clave,
+        nombre: gasto.nombre,
+        cubierto: gasto.monto * cobertura,
+        faltante: gasto.monto * (1 - cobertura),
+      })),
     },
 
     /* Lo que salió de la caja y no tiene a quién cargarse. */
@@ -465,6 +473,8 @@ export function cuentaTotal(cadena, pagos) {
   let costoVendido = 0
   let aportado = 0
   let invertido = 0
+  let faltante = 0
+  const enQue = new Map()
   let ultimo = null
 
   for (const reparto of cadena.values()) {
@@ -472,6 +482,13 @@ export function cuentaTotal(cadena, pagos) {
     costoVendido += reparto.costoVendido
     aportado += reparto.pozo.aporte
     invertido += reparto.pozo.cubierto
+    faltante += reparto.pozo.faltante
+    for (const tipo of reparto.pozo.porTipo ?? []) {
+      const junto = enQue.get(tipo.clave) ?? { nombre: tipo.nombre, cubierto: 0, faltante: 0 }
+      junto.cubierto += tipo.cubierto
+      junto.faltante += tipo.faltante
+      enQue.set(tipo.clave, junto)
+    }
     ultimo = reparto
 
     for (const parte of reparto.partes) {
@@ -543,7 +560,16 @@ export function cuentaTotal(cadena, pagos) {
     socios: partes.filter((cuenta) => !cuenta.es_reinversion),
     /* El pozo de toda la historia: lo que se le aportó, lo que se invirtió y
        lo que queda hoy, que es lo que dejó el último mes. */
-    pozo: { aportado, invertido, queda: ultimo?.pozo.saliente ?? 0 },
+    pozo: {
+      aportado,
+      invertido,
+      faltante,
+      queda: ultimo?.pozo.saliente ?? 0,
+      /* Lo gastado desde el pozo por tipo, de mayor a menor. */
+      enQue: [...enQue.values()]
+        .filter((tipo) => tipo.cubierto + tipo.faltante >= CENTAVO)
+        .sort((a, b) => b.cubierto + b.faltante - (a.cubierto + a.faltante)),
+    },
   }
 }
 
