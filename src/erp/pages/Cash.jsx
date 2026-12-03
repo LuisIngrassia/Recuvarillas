@@ -9,10 +9,11 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { PAYMENT_METHOD_LABELS, cashBalance, listPayments } from '../api/payments'
 import { useAsync } from '../lib/useAsync'
-import { formatDate, formatPesos, todayISO } from '../lib/format'
+import { currentMonth, formatDate, formatPesos, monthRange } from '../lib/format'
 import {
   Async,
   Badge,
+  Button,
   Card,
   Field,
   Input,
@@ -32,9 +33,31 @@ function startOfMonth() {
 
 export default function Cash() {
   const [from, setFrom] = useState(startOfMonth)
-  const [to, setTo] = useState(todayISO)
+  const [to, setTo] = useState(() => monthRange(currentMonth()).hasta)
 
   const query = useAsync(() => listPayments({ from, to }), [from, to])
+
+  /* El mes que se está mirando, si el período es justo un mes entero. Si se
+     tocaron las fechas a mano, no hay mes elegido y el selector queda vacío. */
+  const mesElegido = (() => {
+    const mes = from.slice(0, 7)
+    const { desde, hasta } = monthRange(mes)
+    return from === desde && to === hasta ? mes : ''
+  })()
+
+  const elegirMes = (mes) => {
+    if (!mes) return
+    const { desde, hasta } = monthRange(mes)
+    setFrom(desde)
+    setTo(hasta)
+  }
+
+  /* Un mes para atrás o para adelante desde el que se está mirando. */
+  const moverMes = (paso) => {
+    const [anio, numero] = (mesElegido || from.slice(0, 7)).split('-').map(Number)
+    const fecha = new Date(anio, numero - 1 + paso, 1)
+    elegirMes(`${fecha.getFullYear()}-${String(fecha.getMonth() + 1).padStart(2, '0')}`)
+  }
   /* El saldo de hoy no depende del período elegido: no se vuelve a pedir al
      cambiar las fechas. */
   const saldo = useAsync(cashBalance, [])
@@ -117,6 +140,36 @@ export default function Cash() {
       </div>
 
       <div className="mb-6 flex flex-wrap items-end gap-3">
+        {/* Por mes, que es lo de todos los días: elegirlo pone las dos fechas. */}
+        <Field label="Mes">
+          <div className="flex items-center gap-1">
+            <Button
+              variant="ghost"
+              className="px-2.5"
+              onClick={() => moverMes(-1)}
+              aria-label="Mes anterior"
+            >
+              ‹
+            </Button>
+            <Input
+              type="month"
+              value={mesElegido}
+              onChange={(event) => elegirMes(event.target.value)}
+            />
+            <Button
+              variant="ghost"
+              className="px-2.5"
+              onClick={() => moverMes(1)}
+              aria-label="Mes siguiente"
+            >
+              ›
+            </Button>
+          </div>
+        </Field>
+        <Button variant="ghost" onClick={() => elegirMes(currentMonth())}>
+          Este mes
+        </Button>
+        <span className="pb-2 text-xs text-grafito-300">o</span>
         <Field label="Desde">
           <Input
             type="date"
