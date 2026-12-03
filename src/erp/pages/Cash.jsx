@@ -7,7 +7,7 @@
  */
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { PAYMENT_METHOD_LABELS, listPayments } from '../api/payments'
+import { PAYMENT_METHOD_LABELS, cashBalance, listPayments } from '../api/payments'
 import { useAsync } from '../lib/useAsync'
 import { formatDate, formatPesos, todayISO } from '../lib/format'
 import {
@@ -35,6 +35,9 @@ export default function Cash() {
   const [to, setTo] = useState(todayISO)
 
   const query = useAsync(() => listPayments({ from, to }), [from, to])
+  /* El saldo de hoy no depende del período elegido: no se vuelve a pedir al
+     cambiar las fechas. */
+  const saldo = useAsync(cashBalance, [])
 
   const payments = query.data ?? []
   const total = payments.reduce((sum, payment) => sum + Number(payment.monto), 0)
@@ -61,8 +64,57 @@ export default function Cash() {
     <>
       <PageHeader
         title="Caja"
-        description="Los cobros del período, tal como se imputaron a cada pedido."
+        description="Lo que hay hoy y los cobros del período, tal como se imputaron a cada pedido."
       />
+
+      {/* Lo que hay hoy: todo lo que entró menos todo lo que salió, desde el
+          primer día. Va arriba y separado del período, que es otra pregunta. */}
+      <div className="mb-6 rounded-lg border border-grafito-200 bg-white px-5 py-4">
+        {saldo.error ? (
+          <p className="text-sm text-tapita-600">No se pudo calcular el saldo: {saldo.error.message ?? String(saldo.error)}</p>
+        ) : !saldo.data ? (
+          <p className="text-sm text-grafito-400">Calculando lo que hay en caja…</p>
+        ) : (
+          <div className="flex flex-wrap items-end justify-between gap-4">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-wide text-grafito-500">
+                En caja hoy
+              </p>
+              <Money
+                value={saldo.data.saldo}
+                className={`text-3xl font-bold ${
+                  saldo.data.saldo < 0 ? 'text-tapita-600' : 'text-grafito-900'
+                }`}
+              />
+            </div>
+            <dl className="grid gap-x-6 gap-y-1 text-xs sm:grid-cols-3">
+              <div>
+                <dt className="text-grafito-400">Cobrado a clientes</dt>
+                <dd className="tabular-nums font-semibold text-pasto-600">
+                  +{formatPesos(saldo.data.cobrado)}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-grafito-400">Gastos pagados</dt>
+                <dd className="tabular-nums font-semibold text-grafito-700">
+                  −{formatPesos(saldo.data.gastado)}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-grafito-400">Pagado a socios</dt>
+                <dd className="tabular-nums font-semibold text-grafito-700">
+                  −{formatPesos(saldo.data.pagado)}
+                </dd>
+              </div>
+            </dl>
+            <p className="w-full text-xs text-grafito-400">
+              Desde el primer movimiento cargado, sin importar las fechas de abajo. Si
+              no coincide con lo que hay de verdad, falta cargar algo: un gasto, un
+              pago a un socio o un cobro.
+            </p>
+          </div>
+        )}
+      </div>
 
       <div className="mb-6 flex flex-wrap items-end gap-3">
         <Field label="Desde">

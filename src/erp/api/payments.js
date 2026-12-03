@@ -32,6 +32,36 @@ export async function listPayments({ from, to, limit = 300 } = {}) {
   return unwrap(await query)
 }
 
+/** Suma una columna de una tabla entera, de a páginas: la API corta en 1000 filas. */
+async function sumar(tabla, columna) {
+  const PAGINA = 1000
+  let total = 0
+  for (let desde = 0; ; desde += PAGINA) {
+    const filas = unwrap(
+      await db().from(tabla).select(columna).order('id').range(desde, desde + PAGINA - 1),
+    )
+    for (const fila of filas) total += Number(fila[columna])
+    if (filas.length < PAGINA) return total
+  }
+}
+
+/**
+ * Lo que tendría que haber hoy en la caja, desde el primer movimiento: todo lo
+ * que se cobró, menos todos los gastos, menos todo lo que se les pagó a las
+ * partes. No depende de ningún período: es el saldo de hoy.
+ *
+ * Es lo que tendría que haber según lo cargado. Si no coincide con lo que hay
+ * de verdad, falta cargar algo —un gasto, un pago a un socio, un cobro—.
+ */
+export async function cashBalance() {
+  const [cobrado, gastado, pagado] = await Promise.all([
+    sumar('payments', 'monto'),
+    sumar('expenses', 'monto'),
+    sumar('profit_payouts', 'monto'),
+  ])
+  return { cobrado, gastado, pagado, saldo: cobrado - gastado - pagado }
+}
+
 export async function addPayment(payment) {
   return unwrap(await db().from('payments').insert(payment).select().single())
 }
