@@ -459,7 +459,14 @@ begin
       end;
 
       sugerida := case new.status
-        when 'new'         then 'Responder y pedir zona, cantidad y si van agujereadas'
+        /* Lo que hay que pedir depende del producto: a un poste no se le
+           pregunta si va agujereado. Sin producto se asume la varilla, que es
+           por lo que pregunta casi todo el mundo. */
+        when 'new'         then 'Responder y pedir zona, cantidad'
+                                || case when coalesce(
+                                     (select p.se_agujerea from products p where p.id = new.product_id),
+                                     true)
+                                   then ' y si van agujereados' else '' end
         when 'qualifying'  then 'Reintento pidiendo datos'
         when 'qualified'   then 'Armar y mandar presupuesto'
         when 'quoted'      then 'Seguimiento post-presupuesto'
@@ -525,13 +532,25 @@ begin
   end if;
 
   /*
-    Calificar es, justamente, tener los tres datos con los que se puede cotizar.
+    Lo que no se agujerea —el poste— va sin agujerear, sin preguntarlo. Se
+    completa acá y no sólo en la pantalla para que un lead de postes que entra
+    por la web, o uno al que se le cambia el producto, no quede trabado en la
+    calificación por una pregunta que no aplica.
+  */
+  if new.agujereada is null
+     and exists (select 1 from products p
+                  where p.id = new.product_id and not p.se_agujerea) then
+    new.agujereada := false;
+  end if;
+
+  /*
+    Calificar es, justamente, tener los datos con los que se puede cotizar.
     Sin ellos el estado diría que el lead está listo para presupuestar y no lo
     está.
   */
   if new.status = 'qualified'
      and (new.localidad is null or new.cantidad is null or new.agujereada is null) then
-    raise exception 'Para calificar un lead hacen falta localidad, cantidad y si van agujereadas.'
+    raise exception 'Para calificar un lead hacen falta localidad, cantidad y, si el producto se agujerea, si van agujereados.'
       using errcode = 'check_violation';
   end if;
 
@@ -3072,6 +3091,26 @@ update leads
       limit 1
    )
  where product_id is null;
+
+/*
+  Los leads de algo que no se agujerea —postes— que quedaron con el agujereado
+  en "todavía no se sabe": para ellos la respuesta es siempre no, y dejarlo
+  vacío los trababa al calificar. De paso, los nuevos que quedaron con la
+  acción sugerida de la varilla pasan a pedir sólo lo que corresponde.
+*/
+update leads l
+   set agujereada = false
+  from products p
+ where p.id = l.product_id
+   and not p.se_agujerea
+   and l.agujereada is null;
+
+update leads l
+   set next_action = 'Responder y pedir zona, cantidad'
+  from products p
+ where p.id = l.product_id
+   and not p.se_agujerea
+   and l.next_action = 'Responder y pedir zona, cantidad y si van agujereadas';
 
 alter table leads enable trigger leads_guard_trigger;
 

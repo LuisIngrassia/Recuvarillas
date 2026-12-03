@@ -16,6 +16,8 @@ import {
   LOST_REASON_LABELS,
   changeLeadStatus,
 } from '../api/leads'
+import { enPlural, productoDelLead } from '../api/products'
+import { precioDeLista, useEscalones, useProductosCompartidos } from '../lib/precioProducto'
 import { Badge, Button, ErrorNote, Field, Input, Modal, Select, Textarea } from './ui'
 
 export function StatusBadge({ status }) {
@@ -47,7 +49,7 @@ export function DueBadge({ dias, status }) {
  * así que esto no es la validación: es preguntarlo antes para que el error sea
  * un campo vacío en un formulario y no un cartel rojo después de guardar.
  */
-function CamposRequeridos({ status, form, set, lead }) {
+function CamposRequeridos({ status, form, set, lead, productos, producto }) {
   if (status === 'lost') {
     return (
       <>
@@ -100,25 +102,46 @@ function CamposRequeridos({ status, form, set, lead }) {
   }
 
   if (status === 'qualified') {
+    /* Lo que no se agujerea —el poste— no tiene nada que preguntar: va sin
+       agujerear y la calificación no se traba por una pregunta que no aplica. */
+    const seAgujerea = producto?.se_agujerea !== false
+    /* Los activos, más el que ya tiene aunque se haya desactivado: si no, el
+       desplegable mostraría otro producto del que en realidad pidió. */
+    const opciones = productos.filter(
+      (item) => item.activo !== false || item.id === producto?.id,
+    )
+
     return (
       <>
         <p className="text-xs text-grafito-500">
-          Calificar es tener los tres datos con los que se puede cotizar. Sin ellos el
+          Calificar es tener los datos con los que se puede cotizar: qué producto,
+          dónde y cuántos{seAgujerea ? ', y si van agujereados' : ''}. Sin ellos el
           estado diría que el lead está listo para presupuestar y no lo estaría.
         </p>
+        <Field label="Qué producto">
+          <Select value={form.product_id || producto?.id || ''} onChange={set('product_id')}>
+            {opciones.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.nombre}
+              </option>
+            ))}
+          </Select>
+        </Field>
         <Field label="Localidad">
           <Input value={form.localidad} onChange={set('localidad')} />
         </Field>
-        <Field label="Cantidad">
+        <Field label={`Cuántos ${enPlural(producto)}`}>
           <Input type="number" min="1" value={form.cantidad} onChange={set('cantidad')} />
         </Field>
-        <Field label="¿Van agujereadas?">
-          <Select value={form.agujereada} onChange={set('agujereada')}>
-            <option value="">Todavía no se sabe</option>
-            <option value="true">Sí, agujereadas</option>
-            <option value="false">No, comunes</option>
-          </Select>
-        </Field>
+        {seAgujerea && (
+          <Field label="¿Van agujereados?">
+            <Select value={form.agujereada} onChange={set('agujereada')}>
+              <option value="">Todavía no se sabe</option>
+              <option value="true">Sí, agujereados</option>
+              <option value="false">No, comunes</option>
+            </Select>
+          </Field>
+        )}
       </>
     )
   }
@@ -153,6 +176,7 @@ const VACIO = {
   localidad: '',
   cantidad: '',
   agujereada: '',
+  product_id: '',
   dormant_until: '',
   next_action_at: '',
   next_action: '',
@@ -178,6 +202,14 @@ export function TransitionModal({ lead, status, onClose, onDone }) {
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
 
+  /* El producto elegido en el diálogo; vacío, el del lead (o la varilla, si es
+     de antes de que el lead dijera por qué producto preguntaba). */
+  const productos = useProductosCompartidos()
+  const producto =
+    productos.find((item) => item.id === form.product_id) ?? productoDelLead(lead, productos)
+  /* Sólo calificar toca la cantidad y el producto, y con ellos el monto. */
+  const escalones = useEscalones(status === 'qualified' ? producto : null)
+
   const set = (key) => (event) => setForm((prev) => ({ ...prev, [key]: event.target.value }))
 
   const guardar = async () => {
@@ -185,7 +217,7 @@ export function TransitionModal({ lead, status, onClose, onDone }) {
     setError('')
 
     try {
-      await changeLeadStatus(lead, status, cambiosDe(status, form))
+      await changeLeadStatus(lead, status, cambiosDe(status, form, { lead, producto, escalones }))
       onDone()
     } catch (err) {
       setError(err.message)
@@ -201,7 +233,14 @@ export function TransitionModal({ lead, status, onClose, onDone }) {
           <StatusBadge status={status} />
         </p>
 
-        <CamposRequeridos status={status} form={form} set={set} lead={lead} />
+        <CamposRequeridos
+          status={status}
+          form={form}
+          set={set}
+          lead={lead}
+          productos={productos}
+          producto={producto}
+        />
 
         <Field label="Qué hay que hacer después" hint="Vacío usa la acción sugerida de la etapa.">
           <Input
@@ -232,7 +271,7 @@ export function TransitionModal({ lead, status, onClose, onDone }) {
  * Sólo se manda lo que el estado destino usa: mandar un `won_amount` al pasar a
  * "perdido" no rompe nada, pero deja la fila diciendo que se vendió algo.
  */
-function cambiosDe(status, form) {
+function cambiosDe(status, form, { lead, producto, escalones } = {}) {
   const cambios = {}
 
   if (form.next_action.trim()) cambios.next_action = form.next_action.trim()
@@ -251,7 +290,33 @@ function cambiosDe(status, form) {
     case 'qualified':
       cambios.localidad = form.localidad.trim() || null
       cambios.cantidad = form.cantidad === '' ? null : Number.parseInt(form.cantidad, 10)
-      cambios.agujereada = form.agujereada === '' ? null : form.agujereada === 'true'
+      /* Lo que no se agujerea va sin agujerear: la base pide el dato para
+         calificar, y para un poste la respuesta es siempre la misma. */
+      cambios.agujereada =
+        producto?.se_agujerea === false
+          ? false
+          : form.agujereada === ''
+            ? null
+            : form.agujereada === 'true'
+      if (producto?.id) cambios.product_id = producto.id
+
+      /* Cantidad, precio y monto son un solo dato: si cambió el producto, la
+         cantidad o el acabado, el monto se recalcula con la lista de hoy en vez
+         de quedar el de las varillas al lado de una cantidad de postes. */
+      if (
+        cambios.cantidad !== lead?.cantidad ||
+        (producto?.id && producto.id !== lead?.product_id) ||
+        cambios.agujereada !== lead?.agujereada
+      ) {
+        const precio = cambios.cantidad
+          ? precioDeLista(producto, escalones ?? [], {
+              cantidad: cambios.cantidad,
+              agujereada: cambios.agujereada,
+            })
+          : null
+        cambios.precio_unitario = precio
+        cambios.mercaderia = precio === null ? null : precio * cambios.cantidad
+      }
       break
     case 'dormant':
       if (form.dormant_until) cambios.dormant_until = form.dormant_until

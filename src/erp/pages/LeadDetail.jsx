@@ -34,6 +34,8 @@ import {
 } from '../components/ui'
 import { formatDate, formatDateTime, formatNumber, formatPesos, whatsappLink } from '../lib/format'
 import { useAsync } from '../lib/useAsync'
+import { enPlural, productoDelLead } from '../api/products'
+import { useProductosCompartidos } from '../lib/precioProducto'
 
 /** Un dato de la ficha. El guión evita que un campo vacío parezca un cero. */
 function Dato({ label, children }) {
@@ -151,6 +153,9 @@ export default function LeadDetail() {
   const [convirtiendo, setConvirtiendo] = useState(false)
   const lead = useAsync(() => getLead(id), [id])
   const eventos = useAsync(() => listLeadEvents(id), [id])
+  /* Para decir por qué preguntó —varillas, postes— y no ofrecer el agujereado
+     a lo que no se agujerea. */
+  const productos = useProductosCompartidos()
 
   /*
     Lo que ya se tenía en la lista, para no esperar a la base.
@@ -181,6 +186,8 @@ export default function LeadDetail() {
     <div className="space-y-6">
       {(() => {
           const wa = whatsappLink(l.telefono, `Hola ${l.nombre?.split(' ')[0] ?? ''}, te escribo de Recuvarilla.`)
+          const producto = productoDelLead(l, productos)
+          const seAgujerea = producto?.se_agujerea !== false
 
           return (
             <>
@@ -253,12 +260,15 @@ export default function LeadDetail() {
                           cliente: se muestra esa y no la que quedó en el lead. */}
                       <Dato label="Zona">{(l.customer ?? l).localidad}</Dato>
                       <Dato label="Provincia">{(l.customer ?? l).provincia}</Dato>
+                      <Dato label="Producto">{producto?.nombre}</Dato>
                       <Dato label="Cantidad">
-                        {l.cantidad ? formatNumber(l.cantidad) : null}
+                        {l.cantidad ? `${formatNumber(l.cantidad)} ${enPlural(producto)}` : null}
                       </Dato>
-                      <Dato label="Agujereadas">
-                        {l.agujereada === null ? 'Todavía no se sabe' : l.agujereada ? 'Sí' : 'No'}
-                      </Dato>
+                      {seAgujerea && (
+                        <Dato label="Agujereados">
+                          {l.agujereada === null ? 'Todavía no se sabe' : l.agujereada ? 'Sí' : 'No'}
+                        </Dato>
+                      )}
                       <Dato label="Responsable">{l.owner}</Dato>
                       <Dato label="Entró">{formatDate(l.created_at)}</Dato>
                       <Dato label="Presupuestado">

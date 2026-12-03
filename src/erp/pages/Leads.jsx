@@ -966,6 +966,7 @@ function QuoteModal({ lead, onClose, onDone }) {
         customerId: fijo?.id ?? (modo === 'existente' ? customerId : null),
         productId: producto.id,
         productoNombre: producto.nombre,
+        seAgujerea,
         agujereada: agujereadaBool,
         cantidad: cantidadNum,
         precioUnitario: precioUsado,
