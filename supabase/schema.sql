@@ -2621,26 +2621,33 @@ create or replace view finanzas_mensuales with (security_invoker = on) as
     El costo de lo vendido: por cada unidad de un pedido, lo que se le debe a
     cada uno según `product_cost_parts`.
 
-    Reemplaza al costo de producción desde el mes en que se cargó el primer
-    costo por producto. Los meses de antes se quedan como estaban —con el costo
-    de lo fabricado— porque ya se liquidaron así, y recalcularlos con la regla
-    nueva movería plata que ya se pagó. Los dos métodos no se suman nunca en un
-    mismo mes: sería cobrarse la producción dos veces.
+    Reemplaza al costo de producción en **todos** los meses, también los de
+    antes de que se cargara el primer costo por producto. Se decidió así: lo
+    que se le debe a Esteban por el material y a Seba por la fabricación vale
+    para toda la historia, no desde el día en que se anotó. El costo de lo
+    fabricado deja de contar en cualquier mes —sumar los dos sería cobrarse la
+    producción dos veces— y un mes ya liquidado puede cambiar: la diferencia
+    con lo que ya se pagó la muestra Rentabilidad.
 
     Cada venta usa la versión del costo vigente el día del pedido: la de
-    `desde` más reciente que no sea posterior a esa fecha.
+    `desde` más reciente que no sea posterior a esa fecha. Una venta anterior a
+    la primera versión de su producto usa esa primera versión: es el costo más
+    viejo que se conoce, y dejarla en cero la contaría entera como ganancia.
   */
   inicio_costeo as (
-    select date_trunc('month', min(desde))::date as mes from product_cost_parts
+    select exists (select 1 from product_cost_parts) as hay
   ),
   vendido as (
     select
       date_trunc('month', o.fecha)::date as mes,
       i.product_id,
       i.cantidad,
-      (
-        select max(p.desde) from product_cost_parts p
-        where p.product_id = i.product_id and p.desde <= o.fecha
+      coalesce(
+        (
+          select max(p.desde) from product_cost_parts p
+          where p.product_id = i.product_id and p.desde <= o.fecha
+        ),
+        (select min(p.desde) from product_cost_parts p where p.product_id = i.product_id)
       ) as version
     from order_items i
     join orders o on o.id = i.order_id
@@ -2685,9 +2692,7 @@ create or replace view finanzas_mensuales with (security_invoker = on) as
     group by v.mes
   ),
   por_mes as (
-    select
-      m.mes,
-      (ic.mes is not null and m.mes >= ic.mes) as por_venta
+    select m.mes, ic.hay as por_venta
     from meses m
     cross join inicio_costeo ic
   )

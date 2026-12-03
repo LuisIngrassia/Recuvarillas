@@ -264,7 +264,13 @@ export function splitProfit(fila, shares, tipos = [], pozoEntrante = 0) {
     const destino = activas.find((share) => share.id === item.share_id)
 
     if (destino && !destino.es_reinversion) {
-      anotar(destino.id, concepto, -monto, { porVenta: true })
+      /* `clave` y `unidades` van aparte del texto para que la cuenta histórica
+         pueda sumar todos los meses en una sola línea por concepto. */
+      anotar(destino.id, concepto, -monto, {
+        porVenta: true,
+        clave: `${item.concepto} · ${item.producto}`,
+        unidades: num(item.unidades),
+      })
     } else {
       aTerceros.push({ concepto, monto, share_id: item.share_id ?? null })
     }
@@ -434,6 +440,111 @@ export function runReserve(meses, shares, tipos = []) {
   }
 
   return porMes
+}
+
+/**
+ * La cuenta de cada uno sobre todo lo facturado, no sobre un mes.
+ *
+ * El reparto es por venta: cada varilla vendida le deja a cada uno lo suyo, y
+ * se liquida cuando se puede, no una vez por mes. Así que la pregunta de esta
+ * pantalla es una sola: sumando todo lo que se vendió, cuánto le tocó a cada
+ * uno, cuánto cobró y qué saldo le queda. Un saldo negativo es que cobró de
+ * más —por ejemplo, meses liquidados antes de que el material y la fabricación
+ * se descontaran de cada venta— y se compensa con lo que le vaya tocando.
+ *
+ * Suma la cadena ya calculada, mes por mes, porque cada mes arrastra el pozo y
+ * los gastos de ese mes: rehacer la cuenta sobre el total daría otro resultado
+ * en los meses en que el pozo no alcanzó.
+ *
+ * @param cadena el resultado de `runReserve`
+ * @param pagos  todos los pagos registrados
+ */
+export function cuentaTotal(cadena, pagos) {
+  const cuentas = new Map()
+  let base = 0
+  let costoVendido = 0
+  let aportado = 0
+  let invertido = 0
+  let ultimo = null
+
+  for (const reparto of cadena.values()) {
+    base += reparto.base
+    costoVendido += reparto.costoVendido
+    aportado += reparto.pozo.aporte
+    invertido += reparto.pozo.cubierto
+    ultimo = reparto
+
+    for (const parte of reparto.partes) {
+      if (!cuentas.has(parte.id)) {
+        cuentas.set(parte.id, {
+          ...parte,
+          bruto: 0,
+          monto: 0,
+          cargos: new Map(),
+          pagado: 0,
+          pagos: [],
+        })
+      }
+      const cuenta = cuentas.get(parte.id)
+      /* Los datos de la parte son los de hoy —nombre, porcentaje, activo—; lo
+         que se acumula es la plata. */
+      Object.assign(cuenta, {
+        nombre: parte.nombre,
+        porcentaje: parte.porcentaje,
+        es_reinversion: parte.es_reinversion,
+        activo: parte.activo,
+      })
+      cuenta.bruto += parte.bruto
+      cuenta.monto += parte.monto
+
+      for (const cargo of parte.cargos) {
+        const clave = cargo.clave ?? cargo.concepto
+        const junto = cuenta.cargos.get(clave) ?? {
+          concepto: cargo.porVenta ? clave : cargo.concepto,
+          monto: 0,
+          unidades: 0,
+          porVenta: Boolean(cargo.porVenta),
+        }
+        junto.monto += cargo.monto
+        junto.unidades += cargo.unidades ?? 0
+        cuenta.cargos.set(clave, junto)
+      }
+    }
+  }
+
+  for (const pago of pagos) {
+    const cuenta = cuentas.get(pago.share_id)
+    /* Un pago de una parte que ya no está en el reparto igual salió de la caja;
+       se cuenta en el total pero no tiene fila donde mostrarse. */
+    if (!cuenta) continue
+    cuenta.pagado += Number(pago.monto)
+    cuenta.pagos.push(pago)
+  }
+
+  const partes = [...cuentas.values()]
+    .map((cuenta) => ({
+      ...cuenta,
+      cargos: [...cuenta.cargos.values()]
+        .filter((cargo) => Math.abs(cargo.monto) >= CENTAVO)
+        /* Primero lo que se le acredita por venta, después lo que se le descuenta. */
+        .sort((a, b) => a.monto - b.monto),
+      saldo: cuenta.monto - cuenta.pagado,
+    }))
+    /* Una parte desactivada sin plata en juego no tiene nada que mostrar. */
+    .filter(
+      (cuenta) =>
+        cuenta.activo || Math.abs(cuenta.monto) >= CENTAVO || Math.abs(cuenta.pagado) >= CENTAVO,
+    )
+
+  return {
+    base,
+    costoVendido,
+    partes,
+    socios: partes.filter((cuenta) => !cuenta.es_reinversion),
+    /* El pozo de toda la historia: lo que se le aportó, lo que se invirtió y
+       lo que queda hoy, que es lo que dejó el último mes. */
+    pozo: { aportado, invertido, queda: ultimo?.pozo.saliente ?? 0 },
+  }
 }
 
 /**

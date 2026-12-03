@@ -19,6 +19,7 @@ import {
   deleteShare,
   listMonths,
   listPayouts,
+  cuentaTotal,
   listShares,
   pesoDelPozo,
   runReserve,
@@ -42,7 +43,6 @@ import {
   Badge,
   Button,
   Card,
-  Empty,
   ErrorNote,
   Field,
   Input,
@@ -103,66 +103,6 @@ function Linea({ label, value, signo, strong, hint }) {
 
 /** Lo pagado de una parte, sumando sus liquidaciones. */
 const sumarPagos = (pagos) => pagos.reduce((sum, pago) => sum + Number(pago.monto), 0)
-
-/**
- * El estado de la liquidación de una parte: cuánto se pagó, cuánto falta y los
- * dos caminos para pagar.
- *
- * **Liquidar** paga todo lo que falta de un clic, que es el caso normal.
- * **parte** abre el detalle para poner un monto a mano, que es cuando se paga a
- * cuenta porque no está toda la plata junta.
- *
- * La reinversión no aparece nunca acá: su parte no se le paga a nadie, va al
- * pozo. Eso lo decide quien usa el componente, no el componente.
- */
-function Liquidacion({ leToca, pagos, onLiquidar, onAbrir }) {
-  const pagado = sumarPagos(pagos)
-  const falta = Number(leToca) - pagado
-  const saldado = Math.abs(falta) < 0.01
-
-  /* Nada que liquidar no es lo mismo que pendiente: un mes sin ganancia no le
-     debe nada a nadie y ofrecer el botón sería invitar a registrar un cero. */
-  if (Math.abs(Number(leToca)) < 0.01 && pagos.length === 0) {
-    return <span className="text-xs text-grafito-300">—</span>
-  }
-
-  return (
-    <div className="flex flex-col items-end gap-1">
-      {pagos.length > 0 && (
-        <span className="whitespace-nowrap text-xs">
-          {saldado ? (
-            <span className="font-semibold text-pasto-600">Pagado</span>
-          ) : (
-            <>
-              <span className="text-grafito-500">Pagado </span>
-              <span className="font-semibold text-grafito-700">{formatPesos(pagado)}</span>
-              <span className="text-grafito-400"> · falta {formatPesos(falta)}</span>
-            </>
-          )}
-        </span>
-      )}
-
-      <span className="flex items-center gap-2">
-        {!saldado && (
-          <Button
-            variant="soft"
-            className="whitespace-nowrap px-2 py-1 text-xs"
-            onClick={onLiquidar}
-          >
-            Liquidar
-          </Button>
-        )}
-        <button
-          type="button"
-          onClick={onAbrir}
-          className="text-xs text-grafito-400 underline-offset-2 hover:text-grafito-600 hover:underline"
-        >
-          {saldado ? 'ver' : 'parte'}
-        </button>
-      </span>
-    </div>
-  )
-}
 
 /**
  * El detalle de una liquidación: lo que se pagó hasta ahora y el alta de un
@@ -226,13 +166,17 @@ function PayoutModal({ parte, leToca, pagos, onClose, onRegistrar, onBorrar }) {
             </dd>
           </div>
           <div>
-            <dt className="text-grafito-400">Falta</dt>
+            <dt className="text-grafito-400">{falta < -0.01 ? 'Cobró de más' : 'Falta'}</dt>
             <dd
               className={`tabular-nums font-semibold ${
-                Math.abs(falta) < 0.01 ? 'text-pasto-600' : 'text-amber-600'
+                Math.abs(falta) < 0.01
+                  ? 'text-pasto-600'
+                  : falta < 0
+                    ? 'text-tapita-600'
+                    : 'text-amber-600'
               }`}
             >
-              {formatPesos(falta)}
+              {formatPesos(Math.abs(falta))}
             </dd>
           </div>
         </dl>
@@ -276,7 +220,9 @@ function PayoutModal({ parte, leToca, pagos, onClose, onRegistrar, onBorrar }) {
                 valido
                   ? Math.abs(restante) < 0.01
                     ? 'Con esto queda saldado.'
-                    : `Después de esto queda ${formatPesos(restante)} pendiente.`
+                    : restante < 0
+                      ? `Con esto queda cobrado de más por ${formatPesos(-restante)}.`
+                      : `Después de esto queda ${formatPesos(restante)} pendiente.`
                   : 'Podés pagar todo o una parte.'
               }
             >
@@ -427,7 +373,7 @@ export default function Profit() {
   const liquidarTodo = async (share, monto) => {
     setError('')
     try {
-      await createPayout({ share_id: share.id, mes, tipo: 'reparto', monto })
+      await createPayout({ share_id: share.id, mes: currentMonth(), tipo: 'reparto', monto })
       pagos.reload()
     } catch (err) {
       setError(err.message)
@@ -437,7 +383,7 @@ export default function Profit() {
   /* El alta desde el diálogo, con monto libre. El error lo muestra el propio
      diálogo, así que acá se deja propagar. */
   const registrarPago = (share) => async (valores) => {
-    await createPayout({ share_id: share.id, mes, tipo: 'reparto', ...valores })
+    await createPayout({ share_id: share.id, mes: currentMonth(), tipo: 'reparto', ...valores })
     pagos.reload()
   }
 
@@ -467,7 +413,7 @@ export default function Profit() {
     <>
       <PageHeader
         title="Rentabilidad"
-        description={`El resultado de ${formatMonth(mes)} y la cuenta de cada uno.`}
+        description={`El resultado de ${formatMonth(mes)} y la cuenta de cada uno sobre todo lo vendido.`}
         actions={
           <input
             type="month"
@@ -495,7 +441,6 @@ export default function Profit() {
              después buscar el mes que se está mirando. */
           const cadena = runReserve(meses, shares, tipos)
           const reparto = cadena.get(mes) ?? splitProfit(MES_VACIO, shares, tipos, 0)
-          const pozo = reparto.pozo
           const pasamanos = reparto.pasamanos
           const peso = pesoDelPozo(cadena)
 
@@ -503,46 +448,12 @@ export default function Profit() {
           const listaDe = (ids) => ids.map(nombreDe).join(' y ')
 
           const todosLosPagos = pagos.data ?? []
-          const listaPagos = todosLosPagos.filter(
-            (p) => String(p.mes).slice(0, 7) === mes,
-          )
-          const pagosDe = (shareId) =>
-            listaPagos.filter((p) => p.share_id === shareId && p.tipo === 'reparto')
 
-          /*
-            La cuenta de cada socio a lo largo de todos los meses: cuánto le
-            tocó en total, cuánto cobró y qué saldo queda. Se arma recorriendo
-            la cadena completa —que ya está calculada— y cruzándola con los
-            pagos. Es la pregunta que no se podía contestar mirando un mes por
-            vez: "¿cuánto le debo a Juan?".
-          */
-          const cuentas = new Map()
-          for (const [mesKey, rep] of cadena) {
-            for (const parte of rep.socios) {
-              if (Math.abs(parte.monto) < 0.01) continue
-              if (!cuentas.has(parte.id)) {
-                cuentas.set(parte.id, {
-                  id: parte.id,
-                  nombre: parte.nombre,
-                  leToca: 0,
-                  pagado: 0,
-                  meses: [],
-                })
-              }
-              const cuenta = cuentas.get(parte.id)
-              cuenta.leToca += parte.monto
-              cuenta.meses.push({ mes: mesKey, monto: parte.monto })
-            }
-          }
-
-          for (const pago of todosLosPagos) {
-            const cuenta = cuentas.get(pago.share_id)
-            /* Un pago de una parte que ya no figura en el reparto —se borró, o
-               el mes quedó sin datos— igual tiene que sumar: la plata salió. */
-            if (cuenta) cuenta.pagado += Number(pago.monto)
-          }
-
-          const listaCuentas = [...cuentas.values()].sort((a, b) => b.leToca - a.leToca)
+          /* La cuenta de cada uno sobre toda la historia: el reparto es por
+             venta, así que lo que le toca a cada uno es la suma de todos los
+             meses, y lo que cobró se descuenta de ese total sin importar en qué
+             mes se pagó. */
+          const total = cuentaTotal(cadena, todosLosPagos)
 
           /* Liquidaciones hechas bajo la regla vieja del pozo que vencía. Ya no
              se generan más, pero la plata salió y está contada en «cobró»: sin
@@ -826,25 +737,20 @@ export default function Profit() {
                     </Button>
                   }
                 >
+                  {/* Sobre todo lo facturado, no sobre el mes elegido: el
+                      reparto es por venta y se liquida cuando se puede. */}
+                  <p className="border-b border-grafito-100 bg-grafito-50 px-4 py-2 text-xs text-grafito-500">
+                    Desde la primera venta hasta hoy, sobre{' '}
+                    <strong className="text-grafito-700">
+                      {formatPesos(total.base + total.costoVendido)}
+                    </strong>{' '}
+                    de producto vendido. No cambia con el mes de arriba.
+                  </p>
+
                   {!reparto.cuadra && (
                     <div className="border-b border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-700">
-                      Los porcentajes suman {reparto.total.toFixed(3)}%, no 100.
-                      {reparto.total < 100
-                        ? ` Quedan ${formatPesos(reparto.sinAsignar)} sin asignar.`
-                        : ' Se está repartiendo más de lo que hay.'}
-                    </div>
-                  )}
-
-                  {pozo.faltante > 0.01 && (
-                    <div className="border-b border-amber-200 bg-amber-50 px-4 py-3 text-xs leading-relaxed text-amber-700">
-                      <strong>
-                        Al pozo le faltaron {formatPesos(pozo.faltante)}.
-                      </strong>{' '}
-                      Entre lo acumulado y el {pozo.tasa}% de este mes juntaba{' '}
-                      {formatPesos(pozo.disponible)}, y los gastos fueron{' '}
-                      {formatPesos(pozo.gastos)}. Esa diferencia la ponen, en
-                      mitades, los socios asignados a cada tipo de gasto, y ya está
-                      descontada abajo.
+                      Los porcentajes suman {reparto.total.toFixed(3)}%, no 100: una parte de
+                      la ganancia de cada venta queda sin dueño.
                     </div>
                   )}
 
@@ -852,160 +758,171 @@ export default function Profit() {
                     head={
                       <>
                         <Th>Parte</Th>
-                        <Th align="right">Su %</Th>
-                        <Th align="right">Le toca</Th>
-                        <Th align="right">Liquidación</Th>
+                        <Th align="right">Le tocó</Th>
+                        <Th align="right">Cobró</Th>
+                        <Th align="right">Saldo</Th>
                         <Th align="right"> </Th>
                       </>
                     }
                   >
-                    {reparto.partes.map((parte) => (
-                      <tr key={parte.id} className="align-top hover:bg-grafito-50">
-                        <Td className="font-medium text-grafito-700">
-                          {parte.nombre}
-                          {parte.es_reinversion && (
-                            <span className="ml-2">
-                              <Badge tone="info">pozo</Badge>
+                    {total.partes.map((parte) => {
+                      const saldado = Math.abs(parte.saldo) < 0.01
+                      return (
+                        <tr key={parte.id} className="align-top hover:bg-grafito-50">
+                          <Td className="font-medium text-grafito-700">
+                            {parte.nombre}
+                            <span className="block text-xs font-normal text-grafito-400">
+                              {parte.porcentaje}% de la ganancia
                             </span>
-                          )}
-                        </Td>
-                        <Td align="right" className="tabular-nums text-grafito-500">
-                          {parte.porcentaje}%
-                        </Td>
-                        <Td align="right">
-                          <Money
-                            value={parte.monto}
-                            className={`font-semibold ${
-                              parte.monto < 0 ? 'text-tapita-600' : 'text-grafito-800'
-                            }`}
-                          />
-                          {/* De dónde salió ese número. Sin esto, un socio ve
-                              un monto más chico que su porcentaje y no tiene
-                              cómo saber qué se le descontó. */}
-                          {parte.cargos.length > 0 && (
-                            <span className="mt-1 block space-y-0.5 text-xs font-normal text-grafito-400">
-                              <span className="block">
-                                {formatPesos(parte.bruto)} de su {parte.porcentaje}%
-                              </span>
-                              {parte.cargos.map((cargo, i) => (
-                                <span key={i} className="block">
-                                  {cargo.monto >= 0 ? '−' : '+'}{' '}
-                                  {formatPesos(Math.abs(cargo.monto))} {cargo.concepto}
-                                </span>
-                              ))}
-                            </span>
-                          )}
-                        </Td>
-                        <Td align="right">
-                          {/* La reinversión no se le paga a nadie: su parte es
-                              el pozo, y el pozo ya está invertido. */}
-                          {parte.es_reinversion ? (
-                            <span className="text-xs text-grafito-300">va al pozo</span>
-                          ) : (
-                            <Liquidacion
-                              leToca={parte.monto}
-                              pagos={pagosDe(parte.id)}
-                              onLiquidar={() =>
-                                liquidarTodo(
-                                  parte,
-                                  parte.monto - sumarPagos(pagosDe(parte.id)),
-                                )
-                              }
-                              onAbrir={() =>
-                                setLiquidando({ parte, leToca: parte.monto })
-                              }
+                            {parte.es_reinversion && <Badge tone="info">pozo</Badge>}
+                          </Td>
+                          <Td align="right">
+                            <Money
+                              value={parte.monto}
+                              className={`font-semibold ${
+                                parte.monto < 0 ? 'text-tapita-600' : 'text-grafito-800'
+                              }`}
                             />
-                          )}
-                        </Td>
-                        <Td align="right">
-                          <div className="flex justify-end gap-1.5">
-                            <Button
-                              variant="ghost"
-                              className="px-2 py-1 text-xs"
-                              onClick={() => setEditing(parte)}
-                            >
-                              Editar
-                            </Button>
-                            <Button
-                              variant="danger"
-                              className="px-2 py-1 text-xs"
-                              onClick={() => remove(parte)}
-                            >
-                              Borrar
-                            </Button>
-                          </div>
-                        </Td>
-                      </tr>
-                    ))}
+                            {/* De dónde salió: su porcentaje, lo que se le paga
+                                por cada unidad vendida y lo que banca. */}
+                            {parte.cargos.length > 0 && (
+                              <span className="mt-1 block space-y-0.5 text-xs font-normal text-grafito-400">
+                                <span className="block">
+                                  {formatPesos(parte.bruto)} de su {parte.porcentaje}%
+                                </span>
+                                {parte.cargos.map((cargo) => (
+                                  <span key={cargo.concepto} className="block">
+                                    {cargo.monto >= 0 ? '−' : '+'}{' '}
+                                    {formatPesos(Math.abs(cargo.monto))} {cargo.concepto}
+                                    {cargo.porVenta && ` (${formatNumber(cargo.unidades)} u.)`}
+                                  </span>
+                                ))}
+                              </span>
+                            )}
+                          </Td>
+                          <Td align="right">
+                            {parte.es_reinversion ? (
+                              <span className="text-xs text-grafito-300">—</span>
+                            ) : (
+                              <Money value={parte.pagado} className="text-grafito-600" />
+                            )}
+                          </Td>
+                          <Td align="right">
+                            {/* La reinversión no se le paga a nadie: su parte es
+                                el pozo, y el pozo ya está invertido. */}
+                            {parte.es_reinversion ? (
+                              <span className="text-xs text-grafito-300">va al pozo</span>
+                            ) : saldado ? (
+                              <span className="text-xs font-semibold text-pasto-600">al día</span>
+                            ) : (
+                              <div className="flex flex-col items-end gap-1">
+                                <Money
+                                  value={parte.saldo}
+                                  className={`font-semibold ${
+                                    parte.saldo > 0 ? 'text-amber-600' : 'text-tapita-600'
+                                  }`}
+                                />
+                                <span className="text-xs text-grafito-400">
+                                  {parte.saldo > 0 ? 'se le debe' : 'cobró de más'}
+                                </span>
+                              </div>
+                            )}
+                          </Td>
+                          <Td align="right">
+                            <div className="flex flex-wrap justify-end gap-1.5">
+                              {!parte.es_reinversion && parte.saldo > 0.01 && (
+                                <Button
+                                  variant="soft"
+                                  className="whitespace-nowrap px-2 py-1 text-xs"
+                                  onClick={() => liquidarTodo(parte, parte.saldo)}
+                                >
+                                  Liquidar
+                                </Button>
+                              )}
+                              {!parte.es_reinversion && (
+                                <Button
+                                  variant="ghost"
+                                  className="px-2 py-1 text-xs"
+                                  onClick={() => setLiquidando({ parte })}
+                                >
+                                  Pagos
+                                </Button>
+                              )}
+                              <Button
+                                variant="ghost"
+                                className="px-2 py-1 text-xs"
+                                onClick={() => setEditing(parte)}
+                              >
+                                Editar
+                              </Button>
+                              <Button
+                                variant="danger"
+                                className="px-2 py-1 text-xs"
+                                onClick={() => remove(parte)}
+                              >
+                                Borrar
+                              </Button>
+                            </div>
+                          </Td>
+                        </tr>
+                      )
+                    })}
                   </Table>
 
-                  {/* La pregunta que se hace a fin de mes no es cuánto le toca a
-                      cada uno sino si ya se le pagó. Sin esta línea hay que ir
-                      fila por fila para contestarla. */}
+                  {/* La pregunta de siempre: cuánto falta pagar entre todos. Lo
+                      que alguien cobró de más no se resta de lo que se le debe a
+                      otro: son cuentas de personas distintas. */}
                   {(() => {
-                    const aPagar = reparto.socios.reduce(
-                      (sum, parte) => sum + parte.monto,
-                      0,
-                    )
-                    const pagado = sumarPagos(listaPagos)
-                    const saldado = Math.abs(aPagar - pagado) < 0.01 && aPagar !== 0
+                    const seDebe = total.socios
+                      .filter((parte) => parte.saldo > 0)
+                      .reduce((sum, parte) => sum + parte.saldo, 0)
+                    const deMas = total.socios
+                      .filter((parte) => parte.saldo < 0)
+                      .reduce((sum, parte) => sum - parte.saldo, 0)
 
                     return (
                       <div className="flex flex-wrap items-baseline justify-between gap-2 border-t border-grafito-100 px-4 py-2.5 text-xs">
-                        <span className="text-grafito-500">
-                          Liquidado de este mes
-                          {saldado && (
-                            <span className="ml-2 font-semibold text-pasto-600">
-                              todo pagado
+                        <span className="text-grafito-500">Falta pagar entre todos</span>
+                        <span className="tabular-nums">
+                          <Money value={seDebe} className="font-semibold text-grafito-800" />
+                          {deMas > 0.01 && (
+                            <span className="text-grafito-400">
+                              {' '}· cobrado de más {formatPesos(deMas)}
                             </span>
                           )}
-                        </span>
-                        <span className="tabular-nums">
-                          <Money value={pagado} className="font-semibold text-grafito-800" />
-                          <span className="text-grafito-400"> de </span>
-                          <Money value={aPagar} className="text-grafito-500" />
                         </span>
                       </div>
                     )
                   })()}
 
-                  {/* El pozo. No es plata guardada esperando el mes que viene:
-                      es plata que ya está invertida y se acumula. */}
+                  {/* El pozo. No es plata guardada esperando: es plata que ya
+                      está invertida y se acumula. */}
                   <div className="border-t border-grafito-200 bg-grafito-50 px-4 py-3">
                     <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-grafito-500">
                       El pozo de reinversión
                     </p>
-                    <dl className="grid gap-x-4 gap-y-1 text-xs sm:grid-cols-2">
+                    <dl className="grid gap-x-4 gap-y-1 text-xs sm:grid-cols-3">
                       <div className="flex justify-between gap-3">
-                        <dt className="text-grafito-500">Venía acumulado</dt>
+                        <dt className="text-grafito-500">Aportado</dt>
                         <dd className="tabular-nums text-grafito-700">
-                          {formatPesos(pozo.entrante)}
+                          {formatPesos(total.pozo.aportado)}
                         </dd>
                       </div>
                       <div className="flex justify-between gap-3">
-                        <dt className="text-grafito-500">Aporte del mes ({pozo.tasa}%)</dt>
+                        <dt className="text-grafito-500">Invertido</dt>
                         <dd className="tabular-nums text-grafito-700">
-                          {formatPesos(pozo.aporte)}
-                        </dd>
-                      </div>
-                      <div className="flex justify-between gap-3">
-                        <dt className="text-grafito-500">Invertido este mes</dt>
-                        <dd className="tabular-nums text-grafito-700">
-                          −{formatPesos(pozo.cubierto)}
+                          −{formatPesos(total.pozo.invertido)}
                         </dd>
                       </div>
                       <div className="flex justify-between gap-3 font-semibold">
-                        <dt className="text-grafito-600">Queda en el pozo</dt>
+                        <dt className="text-grafito-600">Queda</dt>
                         <dd className="tabular-nums text-grafito-800">
-                          {formatPesos(pozo.saliente)}
+                          {formatPesos(total.pozo.queda)}
                         </dd>
                       </div>
                     </dl>
                   </div>
 
-                  {/* La señal de que hay que invertir más. Un pozo grande no
-                      dice nada por sí solo; dice algo medido contra lo que se
-                      está gastando por mes. */}
                   {peso && peso.meses >= 2 && (
                     <div className="border-t border-amber-200 bg-amber-50 px-4 py-3 text-xs leading-relaxed text-amber-800">
                       <strong>
@@ -1019,12 +936,22 @@ export default function Profit() {
                     </div>
                   )}
 
+                  {montoPozoViejo > 0 && (
+                    <div className="border-t border-grafito-200 bg-grafito-50 px-4 py-3 text-xs leading-relaxed text-grafito-500">
+                      En «cobró» hay {formatPesos(montoPozoViejo)} de liquidaciones
+                      del pozo hechas bajo la regla vieja, cuando lo que no se usaba
+                      en dos meses vencía y volvía al socio minoritario. Esos pagos
+                      se hicieron y por eso siguen contados.
+                    </div>
+                  )}
+
                   <p className="border-t border-grafito-100 px-4 py-3 text-xs leading-relaxed text-grafito-400">
-                    Cada uno cobra su porcentaje sobre el valor del producto
-                    vendido, y de ahí se le descuentan sólo los costos que él
-                    banca. El pozo no se le paga a nadie y no vence: es plata que
-                    ya se está invirtiendo, y se acumula hasta que se decida
-                    invertir más.
+                    De cada venta, primero se le paga a cada uno lo que puso por
+                    unidad —material, fabricación— y sobre lo que queda corre el
+                    porcentaje de cada uno; después se le descuentan los costos que
+                    banca. «Le tocó» se recalcula siempre con los datos de hoy;
+                    «cobró» es lo que quedó registrado al pagar. Un saldo en contra
+                    se compensa con lo que le vaya tocando.
                   </p>
                 </Card>
               </div>
@@ -1105,147 +1032,6 @@ export default function Profit() {
                   cliente se le atribuye un solo lead, el primero que lo trajo; un
                   cliente cargado a mano, sin ningún lead detrás, no suma en
                   ningún canal.
-                </p>
-              </Card>
-
-              {/*
-                La cuenta de cada socio a lo largo de todo el historial. Las dos
-                pantallas de arriba miran un mes; ésta contesta la pregunta que
-                no se puede responder mes por mes: cuánto le tocó en total,
-                cuánto cobró y qué falta.
-              */}
-              <Card title="Cuenta corriente de cada socio" className="mt-6">
-                {listaCuentas.length === 0 ? (
-                  <Empty>Todavía no hay ningún reparto para liquidar.</Empty>
-                ) : (
-                  <>
-                    <Table
-                      head={
-                        <>
-                          <Th>Socio</Th>
-                          <Th align="right">Le tocó</Th>
-                          <Th align="right">Cobró</Th>
-                          <Th align="right">Saldo</Th>
-                        </>
-                      }
-                    >
-                      {listaCuentas.map((cuenta) => {
-                        const saldo = cuenta.leToca - cuenta.pagado
-                        const saldado = Math.abs(saldo) < 0.01
-
-                        return (
-                          <tr key={cuenta.id} className="hover:bg-grafito-50">
-                            <Td className="font-medium text-grafito-700">
-                              {cuenta.nombre}
-                              <span className="block text-xs font-normal text-grafito-400">
-                                {cuenta.meses.length}{' '}
-                                {cuenta.meses.length === 1 ? 'mes' : 'meses'}
-                              </span>
-                            </Td>
-                            <Td align="right">
-                              <Money value={cuenta.leToca} className="text-grafito-600" />
-                            </Td>
-                            <Td align="right">
-                              <Money value={cuenta.pagado} className="text-grafito-600" />
-                            </Td>
-                            <Td align="right">
-                              {saldado ? (
-                                <span className="text-xs font-semibold text-pasto-600">
-                                  al día
-                                </span>
-                              ) : (
-                                <Money
-                                  value={saldo}
-                                  className={`font-semibold ${
-                                    saldo > 0 ? 'text-amber-600' : 'text-tapita-600'
-                                  }`}
-                                />
-                              )}
-                            </Td>
-                          </tr>
-                        )
-                      })}
-                    </Table>
-
-                    <details className="border-t border-grafito-100">
-                      <summary className="cursor-pointer px-4 py-3 text-xs font-semibold text-grafito-500 hover:bg-grafito-50">
-                        Ver mes por mes
-                      </summary>
-                      <Table
-                        head={
-                          <>
-                            <Th>Mes</Th>
-                            <Th>Socio</Th>
-                            <Th align="right">Le tocó</Th>
-                            <Th align="right">Cobró</Th>
-                          </>
-                        }
-                      >
-                        {listaCuentas
-                          .flatMap((cuenta) =>
-                            cuenta.meses.map((fila) => ({ ...fila, cuenta })),
-                          )
-                          /* Del mes más nuevo al más viejo, que es como se
-                             revisa una cuenta corriente. */
-                          .sort((a, b) => b.mes.localeCompare(a.mes))
-                          .map((fila) => {
-                            const cobrado = todosLosPagos
-                              .filter(
-                                (p) =>
-                                  p.share_id === fila.cuenta.id &&
-                                  p.tipo === 'reparto' &&
-                                  String(p.mes).slice(0, 7) === fila.mes,
-                              )
-                              .reduce((sum, p) => sum + Number(p.monto), 0)
-
-                            return (
-                              <tr
-                                key={`${fila.cuenta.id}-${fila.mes}`}
-                                onClick={() => setMes(fila.mes)}
-                                className={`cursor-pointer hover:bg-grafito-50 ${
-                                  fila.mes === mes ? 'bg-celeste-50' : ''
-                                }`}
-                              >
-                                <Td className="whitespace-nowrap capitalize text-grafito-600">
-                                  {formatMonth(fila.mes)}
-                                </Td>
-                                <Td className="text-grafito-700">{fila.cuenta.nombre}</Td>
-                                <Td align="right">
-                                  <Money value={fila.monto} className="text-grafito-600" />
-                                </Td>
-                                <Td align="right">
-                                  <Money
-                                    value={cobrado}
-                                    className={
-                                      Math.abs(cobrado - fila.monto) < 0.01
-                                        ? 'text-pasto-600'
-                                        : 'font-semibold text-amber-600'
-                                    }
-                                  />
-                                </Td>
-                              </tr>
-                            )
-                          })}
-                      </Table>
-                    </details>
-                  </>
-                )}
-
-                {montoPozoViejo > 0 && (
-                  <div className="border-t border-grafito-200 bg-grafito-50 px-4 py-3 text-xs leading-relaxed text-grafito-500">
-                    En «cobró» hay {formatPesos(montoPozoViejo)} de liquidaciones
-                    del pozo hechas bajo la regla vieja, cuando lo que no se usaba
-                    en dos meses vencía y volvía al socio minoritario. Esa regla ya
-                    no existe —el pozo se acumula como inversión— pero esos pagos
-                    se hicieron y por eso siguen contados.
-                  </div>
-                )}
-
-                <p className="border-t border-grafito-100 px-4 py-3 text-xs leading-relaxed text-grafito-400">
-                  «Le tocó» se recalcula siempre con los datos de hoy; «cobró» es
-                  lo que quedó registrado al pagar. Si un saldo aparece donde no
-                  debería, suele ser que se corrigió un gasto de un mes ya
-                  liquidado: la diferencia se ve acá en vez de perderse.
                 </p>
               </Card>
 
@@ -1332,15 +1118,12 @@ export default function Profit() {
       {liquidando && (
         <PayoutModal
           parte={liquidando.parte}
-          leToca={liquidando.leToca}
+          leToca={liquidando.parte.monto}
           /* Se leen de la lista viva y no de lo que había al abrir: si se borra
-             un pago desde el mismo diálogo, el saldo tiene que moverse ahí. */
-          pagos={(pagos.data ?? []).filter(
-            (p) =>
-              p.share_id === liquidando.parte.id &&
-              p.tipo === 'reparto' &&
-              String(p.mes).slice(0, 7) === mes,
-          )}
+             un pago desde el mismo diálogo, el saldo tiene que moverse ahí. Son
+             todos los pagos de la parte, de cualquier mes: la cuenta es una
+             sola. */
+          pagos={(pagos.data ?? []).filter((p) => p.share_id === liquidando.parte.id)}
           onClose={() => setLiquidando(null)}
           onRegistrar={registrarPago(liquidando.parte)}
           onBorrar={deshacerPago}
