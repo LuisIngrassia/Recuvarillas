@@ -1916,6 +1916,48 @@ create view costo_varilla with (security_invoker = on) as
 alter table stock_movements add column if not exists costo_unitario numeric(12, 4)
   check (costo_unitario is null or costo_unitario >= 0);
 
+-- ---------------------------------------------------------------------------
+-- Cuánto cuesta cada producto, y a quién se le paga
+-- ---------------------------------------------------------------------------
+
+/*
+  El costo de un producto dejó de ser un número y pasó a ser una lista de
+  conceptos, cada uno con dueño.
+
+  Lo de arriba —materia prima, luz, galpón, varillas por hora— contestaba
+  cuánto cuesta hacer una varilla, pero no a quién hay que pagárselo. Y esa era
+  la pregunta que importa: de cada varilla que se vende, $1000 son de Esteban,
+  que pone el material, y $250 de Seba, que la fabrica. No son gastos que
+  alguien banca, son plata que se le debe a alguien por cada unidad.
+
+  - `share_id` es a quién se le paga: una de las partes del reparto. En null
+    es un costo que sale para afuera —un proveedor, por ejemplo— y no se le
+    acredita a nadie de adentro.
+  - Se cobra **por unidad vendida**, no fabricada: el pedido confirmado es el
+    que dispara el pago, por su fecha, igual que la venta. Así el costo cae en
+    el mismo mes que el ingreso que lo paga.
+
+  `desde` versiona la lista entera. Cambiar el costo no reescribe el pasado: se
+  carga la lista nueva con su fecha, y cada venta usa la versión que estaba
+  vigente el día del pedido. Es lo mismo que hace el precio, que queda guardado
+  en el ítem: un mes ya liquidado no puede moverse porque subió el material.
+*/
+create table if not exists product_cost_parts (
+  id         uuid primary key default gen_random_uuid(),
+  product_id uuid not null references products (id) on delete cascade,
+  desde      date not null default date_trunc('month', current_date)::date,
+  concepto   text not null check (char_length(concepto) between 1 and 60),
+  monto      numeric(12, 2) not null check (monto >= 0),
+  /* `restrict`: borrar a alguien a quien se le pagaron unidades dejaría esa
+     plata sin dueño en los meses que ya se liquidaron. Se desactiva. */
+  share_id   uuid references profit_shares (id) on delete restrict,
+  orden      integer not null default 0,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists product_cost_parts_product_idx
+  on product_cost_parts (product_id, desde desc);
+
 create index if not exists orders_seller_idx on orders (seller_id);
 -- ---------------------------------------------------------------------------
 -- Reciclado por encargo
@@ -2573,6 +2615,81 @@ create or replace view finanzas_mensuales with (security_invoker = on) as
     */
     join expense_types t on t.clave = g.tipo
     group by g.mes
+  ),
+
+  /*
+    El costo de lo vendido: por cada unidad de un pedido, lo que se le debe a
+    cada uno según `product_cost_parts`.
+
+    Reemplaza al costo de producción desde el mes en que se cargó el primer
+    costo por producto. Los meses de antes se quedan como estaban —con el costo
+    de lo fabricado— porque ya se liquidaron así, y recalcularlos con la regla
+    nueva movería plata que ya se pagó. Los dos métodos no se suman nunca en un
+    mismo mes: sería cobrarse la producción dos veces.
+
+    Cada venta usa la versión del costo vigente el día del pedido: la de
+    `desde` más reciente que no sea posterior a esa fecha.
+  */
+  inicio_costeo as (
+    select date_trunc('month', min(desde))::date as mes from product_cost_parts
+  ),
+  vendido as (
+    select
+      date_trunc('month', o.fecha)::date as mes,
+      i.product_id,
+      i.cantidad,
+      (
+        select max(p.desde) from product_cost_parts p
+        where p.product_id = i.product_id and p.desde <= o.fecha
+      ) as version
+    from order_items i
+    join orders o on o.id = i.order_id
+    where o.estado not in ('presupuesto', 'cancelado')
+  ),
+  costo_vendido as (
+    select
+      d.mes,
+      sum(d.monto) as total,
+      jsonb_agg(
+        jsonb_build_object(
+          'share_id', d.share_id,
+          'concepto', d.concepto,
+          'producto', d.producto,
+          'unidades', d.unidades,
+          'monto', d.monto
+        )
+        order by d.producto, d.concepto
+      ) as detalle
+    from (
+      select
+        v.mes,
+        p.share_id,
+        p.concepto,
+        pr.nombre as producto,
+        sum(v.cantidad)::integer as unidades,
+        sum(v.cantidad * p.monto) as monto
+      from vendido v
+      join product_cost_parts p on p.product_id = v.product_id and p.desde = v.version
+      join products pr on pr.id = v.product_id
+      group by 1, 2, 3, 4
+    ) d
+    group by d.mes
+  ),
+  /* Lo que se vendió de un producto que se fabrica y no tenía costo cargado
+     todavía. Suma cero y la pantalla lo avisa, en vez de inventarle uno. */
+  vendido_sin_costo as (
+    select v.mes, sum(v.cantidad)::integer as unidades
+    from vendido v
+    join products pr on pr.id = v.product_id
+    where v.version is null and pr.se_produce
+    group by v.mes
+  ),
+  por_mes as (
+    select
+      m.mes,
+      (ic.mes is not null and m.mes >= ic.mes) as por_venta
+    from meses m
+    cross join inicio_costeo ic
   )
   select
     m.mes,
@@ -2601,7 +2718,9 @@ create or replace view finanzas_mensuales with (security_invoker = on) as
       - coalesce(v.comisiones, 0) as base_reparto,
 
     coalesce(pr.varillas, 0)         as varillas_producidas,
-    coalesce(pr.costo, 0)            as costo_produccion,
+    /* Con el costeo por venta en marcha, lo fabricado ya no es costo: el costo
+       es lo vendido, más abajo. */
+    case when pm.por_venta then 0 else coalesce(pr.costo, 0) end as costo_produccion,
     /* Lo que quedó cargado a mano con un tipo interno y ya no se cuenta. */
     coalesce(c.internos_cargados, 0) as costo_produccion_cargado,
     coalesce(c.flete, 0)             as costo_flete,
@@ -2614,17 +2733,35 @@ create or replace view finanzas_mensuales with (security_invoker = on) as
     */
     coalesce(c.por_tipo, '{}'::jsonb) as gastos_por_tipo,
 
-    coalesce(c.total, 0) + coalesce(pr.costo, 0) as costos,
+    coalesce(c.total, 0)
+      + case when pm.por_venta then coalesce(cv.total, 0) else coalesce(pr.costo, 0) end
+      as costos,
 
     /* El resultado de verdad del mes, con todo descontado. Quién pone cada peso
        es la otra cuenta; ésta es la de la empresa. */
     coalesce(v.mercaderia, 0) + coalesce(v.servicios, 0) + coalesce(v.flete, 0)
       - coalesce(v.comisiones, 0)
-      - coalesce(c.total, 0) - coalesce(pr.costo, 0) as ganancia_neta
+      - coalesce(c.total, 0)
+      - case when pm.por_venta then coalesce(cv.total, 0) else coalesce(pr.costo, 0) end
+      as ganancia_neta,
+
+    /* El costeo por venta: si este mes lo usa, cuánto suma, a quién se le debe
+       cada parte y cuántas unidades se vendieron sin costo cargado. Van al final
+       para que la vista se pueda reemplazar sin cambiar el orden de las columnas
+       que ya existían. */
+    coalesce(pm.por_venta, false) as costo_por_venta,
+    case when pm.por_venta then coalesce(cv.total, 0) else 0 end as costo_vendido,
+    case when pm.por_venta then coalesce(cv.detalle, '[]'::jsonb) else '[]'::jsonb end
+      as costo_vendido_detalle,
+    case when pm.por_venta then coalesce(vs.unidades, 0) else 0 end
+      as unidades_sin_costo
   from meses m
   left join ventas v on v.mes = m.mes
   left join costos c on c.mes = m.mes
-  left join produccion pr on pr.mes = m.mes;
+  left join produccion pr on pr.mes = m.mes
+  left join por_mes pm on pm.mes = m.mes
+  left join costo_vendido cv on cv.mes = m.mes
+  left join vendido_sin_costo vs on vs.mes = m.mes;
 
 /*
   De dónde vinieron los contactos del mes y qué terminaron dejando.
@@ -2704,6 +2841,7 @@ alter table service_rates   enable row level security;
 alter table order_services  enable row level security;
 alter table production_costs enable row level security;
 alter table production_setup enable row level security;
+alter table product_cost_parts enable row level security;
 alter table social_posts    enable row level security;
 alter table suppliers       enable row level security;
 
@@ -2777,7 +2915,7 @@ begin
     'expenses', 'expense_types', 'expense_type_payers',
     'profit_shares', 'profit_payouts',
     'service_rates', 'order_services',
-    'production_costs', 'production_setup',
+    'production_costs', 'production_setup', 'product_cost_parts',
     'social_posts', 'suppliers'
   ] loop
     execute format('drop policy if exists "equipo" on %I', tabla);

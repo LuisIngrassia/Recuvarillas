@@ -69,6 +69,10 @@ const MES_VACIO = {
   varillas_producidas: 0,
   costo_produccion: 0,
   costo_produccion_cargado: 0,
+  costo_por_venta: false,
+  costo_vendido: 0,
+  costo_vendido_detalle: [],
+  unidades_sin_costo: 0,
   costo_flete: 0,
   costo_pauta: 0,
   gastos_por_tipo: {},
@@ -588,6 +592,23 @@ export default function Profit() {
                 </div>
               )}
 
+              {/* Una unidad vendida sin costo cargado es toda ganancia, y no lo
+                  es: alguien puso el material y alguien la fabricó. */}
+              {Number(datos.unidades_sin_costo) > 0 && (
+                <div className="mb-6 rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-sm leading-relaxed text-amber-800">
+                  <strong>
+                    Se vendieron {datos.unidades_sin_costo} unidades sin costo cargado.
+                  </strong>{' '}
+                  No se le descuenta nada a nadie por ellas: cuentan enteras como ganancia.{' '}
+                  <Link
+                    to="/erp/costo-por-producto"
+                    className="font-semibold underline underline-offset-2"
+                  >
+                    Cargar el costo
+                  </Link>
+                </div>
+              )}
+
               {!pasamanos.cuadra && (
                 <div className="mb-6 rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-sm leading-relaxed text-amber-800">
                   <strong>
@@ -686,6 +707,31 @@ export default function Profit() {
                         value={reparto.proporcionales}
                         signo="−"
                       />
+                    )}
+                    {/* El costo de lo vendido, por concepto y a quién se le
+                        paga. Sale de cada venta antes de repartir: no es
+                        ganancia de nadie, es lo que puso cada uno. */}
+                    {reparto.costoVendido > 0 && (
+                      <>
+                        <Linea
+                          label="Costo de lo vendido"
+                          hint="Se le paga a cada uno por unidad vendida"
+                          value={reparto.costoVendido}
+                          signo="−"
+                        />
+                        {(datos.costo_vendido_detalle ?? []).map((item, i) => (
+                          <p
+                            key={i}
+                            className="flex justify-between gap-3 px-4 pb-1 pl-8 text-xs text-grafito-400"
+                          >
+                            <span>
+                              {item.concepto} · {item.producto} ({item.unidades} u.) →{' '}
+                              {item.share_id ? nombreDe(item.share_id) : 'un proveedor'}
+                            </span>
+                            <span className="font-mono">{formatPesos(Number(item.monto))}</span>
+                          </p>
+                        ))}
+                      </>
                     )}
                     <Linea
                       label="Base del reparto"

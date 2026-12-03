@@ -184,8 +184,12 @@ function gastosDelMes(fila, tipos) {
  *
  * 1. **La base.** `base_reparto` es mercadería + servicios − comisiones. El
  *    flete facturado no entra: es un pasamanos que se resuelve aparte. A eso se
- *    le restan los gastos marcados como `proporcional`, que son los únicos que
- *    salen de arriba.
+ *    le restan los gastos marcados como `proporcional` y el costo de lo
+ *    vendido, que son los que salen de arriba.
+ * 1b. **Lo que se le debe a cada uno por lo vendido.** Cada unidad vendida
+ *    arrastra su costo por concepto —el material de Esteban, la fabricación de
+ *    Seba—, y eso se le acredita a quien corresponde antes de los porcentajes.
+ *    No es un gasto que alguien banca: es su pago por lo que puso.
  * 2. **Los porcentajes.** Cada parte cobra el suyo sobre esa base. La parte de
  *    reinversión no la cobra nadie: va al pozo.
  * 3. **Los pasamanos.** Los gastos de tipo `cliente` no se le cargan a nadie:
@@ -218,9 +222,13 @@ export function splitProfit(fila, shares, tipos = [], pozoEntrante = 0) {
     .filter((gasto) => gasto.paga === 'proporcional')
     .reduce((sum, gasto) => sum + gasto.monto, 0)
 
+  /* El costo de lo vendido sale de cada venta antes de repartir: de una varilla
+     de $3250, los $1250 de material y fabricación no son ganancia de nadie. */
+  const costoVendido = num(fila.costo_vendido)
+
   /* Lo que queda para repartir por porcentaje. Puede ser negativo: un mes malo
      es un mes malo, y estirarlo a cero escondería la pérdida. */
-  const base = num(fila.base_reparto) - proporcionales
+  const base = num(fila.base_reparto) - proporcionales - costoVendido
 
   /* Lo que se le descuenta (o se le suma) a cada parte más allá de su
      porcentaje, con el detalle de por qué. Sin el detalle, un socio ve un
@@ -236,6 +244,31 @@ export function splitProfit(fila, shares, tipos = [], pozoEntrante = 0) {
   /* Gastos sin pagador configurado: la plata salió y no hay de quién
      descontarla. No se reparte por defecto, se muestra. */
   const huerfanos = []
+
+  // --- 1b. Lo que se le debe a cada uno por lo vendido ----------------------
+  /*
+    Va como un cargo en negativo: la pantalla ya muestra los cargos de cada uno
+    con su signo, y un «+ $1.000 Material · Varilla (1 u.)» al lado del
+    porcentaje dice exactamente de dónde salió la diferencia.
+
+    Lo que no tiene a quién acreditarse —un concepto sin persona, o una parte
+    que se desactivó o es la reinversión— igual es costo: salió de la base. Se
+    junta aparte para mostrarlo, sin inventarle dueño.
+  */
+  const aTerceros = []
+  for (const item of fila.costo_vendido_detalle ?? []) {
+    const monto = num(item.monto)
+    if (monto < CENTAVO) continue
+
+    const concepto = `${item.concepto} · ${item.producto} (${item.unidades} u.)`
+    const destino = activas.find((share) => share.id === item.share_id)
+
+    if (destino && !destino.es_reinversion) {
+      anotar(destino.id, concepto, -monto, { porVenta: true })
+    } else {
+      aTerceros.push({ concepto, monto, share_id: item.share_id ?? null })
+    }
+  }
 
   // --- 3. Los pasamanos -----------------------------------------------------
   /*
@@ -332,6 +365,9 @@ export function splitProfit(fila, shares, tipos = [], pozoEntrante = 0) {
   return {
     base,
     proporcionales,
+    costoVendido,
+    /* Lo del costo de lo vendido que no se le acredita a nadie de adentro. */
+    aTerceros,
     total,
     /* Un rato de tolerancia por los decimales: 25,694 + 20,556 + … no da 100. */
     cuadra: Math.abs(total - 100) < CENTAVO,

@@ -43,6 +43,7 @@ const Carriers = lazy(() => import('./pages/Carriers'))
 const Sellers = lazy(() => import('./pages/Sellers'))
 const Suppliers = lazy(() => import('./pages/Suppliers'))
 const ProductionCost = lazy(() => import('./pages/ProductionCost'))
+const ProductCosts = lazy(() => import('./pages/ProductCosts'))
 const Documents = lazy(() => import('./pages/Documents'))
 const DocPriceList = lazy(() => import('./pages/DocPriceList'))
 const DocBrochure = lazy(() => import('./pages/DocBrochure'))
@@ -85,6 +86,7 @@ const SECTIONS = [
 const SETTINGS = [
   { to: '/erp/productos', label: 'Productos' },
   { to: '/erp/precios', label: 'Precios' },
+  { to: '/erp/costo-por-producto', label: 'Costo por producto' },
   { to: '/erp/proveedores', label: 'Proveedores' },
   // { to: '/erp/costo-varilla', label: 'Costo de la varilla' },
   { to: '/erp/fletes', label: 'Fletes' },
@@ -266,6 +268,7 @@ function Gate() {
           <Route path="precios" element={<Prices />} />
           <Route path="proveedores" element={<Suppliers />} />
           <Route path="costo-varilla" element={<ProductionCost />} />
+          <Route path="costo-por-producto" element={<ProductCosts />} />
           <Route path="fletes" element={<Carriers />} />
           <Route path="vendedores" element={<Sellers />} />
           <Route path="documentos" element={<Documents />} />
