@@ -255,7 +255,13 @@ function PayoutModal({ parte, leToca, pagos, onClose, onRegistrar, onBorrar }) {
               Cerrar
             </Button>
             <Button type="submit" disabled={saving || !valido}>
-              {saving ? 'Guardando…' : 'Registrar pago'}
+              {/* El monto en el botón es la confirmación: se ve exactamente
+                  qué se va a registrar antes de apretar. */}
+              {saving
+                ? 'Guardando…'
+                : valido
+                  ? `Confirmar pago de ${formatPesos(montoNum)}`
+                  : 'Registrar pago'}
             </Button>
           </div>
         </form>
@@ -362,23 +368,6 @@ export default function Profit() {
      contradigan. No depende del mes elegido, así que no se vuelve a pedir al
      cambiarlo. */
   const pagos = useAsync(() => listPayouts(), [])
-
-  /**
-   * Paga de un saque todo lo que falta, que es el caso normal.
-   *
-   * El monto va congelado tal como lo muestra la pantalla en este momento: es
-   * lo que se está pagando. Si mañana se corrige un gasto viejo y la cuenta del
-   * mes se mueve, lo pagado sigue diciendo lo que se pagó.
-   */
-  const liquidarTodo = async (share, monto) => {
-    setError('')
-    try {
-      await createPayout({ share_id: share.id, mes: currentMonth(), tipo: 'reparto', monto })
-      pagos.reload()
-    } catch (err) {
-      setError(err.message)
-    }
-  }
 
   /* El alta desde el diálogo, con monto libre. El error lo muestra el propio
      diálogo, así que acá se deja propagar. */
@@ -834,7 +823,7 @@ export default function Profit() {
                                 <Button
                                   variant="soft"
                                   className="whitespace-nowrap px-2 py-1 text-xs"
-                                  onClick={() => liquidarTodo(parte, parte.saldo)}
+                                  onClick={() => setLiquidando({ parte })}
                                 >
                                   Liquidar
                                 </Button>
