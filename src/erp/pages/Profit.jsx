@@ -768,8 +768,11 @@ export default function Profit() {
                             {parte.es_reinversion && <Badge tone="info">pozo</Badge>}
                           </Td>
                           <Td align="right">
+                            {/* Para la reinversión, lo que de verdad entró al pozo:
+                                un mes con pérdida no le resta, así que puede ser un
+                                poco más que la suma de su porcentaje. */}
                             <Money
-                              value={parte.monto}
+                              value={parte.es_reinversion ? total.pozo.aportado : parte.monto}
                               className={`font-semibold ${
                                 parte.monto < 0 ? 'text-tapita-600' : 'text-grafito-800'
                               }`}
@@ -792,17 +795,40 @@ export default function Profit() {
                             )}
                           </Td>
                           <Td align="right">
+                            {/* Lo que «cobra» la reinversión es lo que se gastó del
+                                pozo: pauta, muestras… con el detalle por tipo. */}
                             {parte.es_reinversion ? (
-                              <span className="text-xs text-grafito-300">—</span>
+                              <div className="flex flex-col items-end gap-0.5">
+                                <Money
+                                  value={total.pozo.invertido}
+                                  className="text-grafito-600"
+                                />
+                                <span className="text-xs text-grafito-400">gastado</span>
+                                {total.pozo.enQue.map((tipo) => (
+                                  <span key={tipo.nombre} className="text-xs text-grafito-400">
+                                    {formatPesos(tipo.cubierto)} {tipo.nombre}
+                                  </span>
+                                ))}
+                              </div>
                             ) : (
                               <Money value={parte.pagado} className="text-grafito-600" />
                             )}
                           </Td>
                           <Td align="right">
-                            {/* La reinversión no se le paga a nadie: su parte es
-                                el pozo, y el pozo ya está invertido. */}
+                            {/* La reinversión no se le paga a nadie: su saldo es lo
+                                que queda en el pozo para seguir invirtiendo. */}
                             {parte.es_reinversion ? (
-                              <span className="text-xs text-grafito-300">va al pozo</span>
+                              <div className="flex flex-col items-end gap-1">
+                                <Money
+                                  value={total.pozo.queda}
+                                  className={`font-semibold ${
+                                    total.pozo.queda > 0.01 ? 'text-pasto-600' : 'text-grafito-500'
+                                  }`}
+                                />
+                                <span className="text-xs text-grafito-400">
+                                  queda para invertir
+                                </span>
+                              </div>
                             ) : saldado ? (
                               <span className="text-xs font-semibold text-pasto-600">al día</span>
                             ) : (
