@@ -19,6 +19,7 @@ import {
   deleteShare,
   listMonths,
   listPayouts,
+  cuadreTotal,
   cuentaTotal,
   listShares,
   pesoDelPozo,
@@ -443,6 +444,7 @@ export default function Profit() {
              meses, y lo que cobró se descuenta de ese total sin importar en qué
              mes se pagó. */
           const total = cuentaTotal(cadena, todosLosPagos)
+          const cuadre = cuadreTotal(meses, cadena)
 
           /* Liquidaciones hechas bajo la regla vieja del pozo que vencía. Ya no
              se generan más, pero la plata salió y está contada en «cobró»: sin
@@ -883,6 +885,73 @@ export default function Profit() {
                       </div>
                     )
                   })()}
+
+                  {/* A dónde fue cada peso. Es la cuenta para cuando «falta
+                      plata»: las líneas tienen que sumar lo vendido, y lo que
+                      no se cobró todavía está en la cuenta pero no en la caja. */}
+                  <details className="border-t border-grafito-200 px-4 py-3 text-xs">
+                    <summary className="cursor-pointer font-semibold text-grafito-600">
+                      ¿Dónde está cada peso? — cuadre de todo lo vendido
+                    </summary>
+                    <dl className="mt-3 space-y-1">
+                      <div className="flex justify-between gap-3 font-semibold text-grafito-700">
+                        <dt>Vendido (mercadería y servicios, sin flete)</dt>
+                        <dd className="tabular-nums">{formatPesos(cuadre.vendido)}</dd>
+                      </div>
+                      {cuadre.lineas.map((linea) => (
+                        <div key={linea.concepto} className="flex justify-between gap-3 pl-3 text-grafito-500">
+                          <dt>{linea.concepto}</dt>
+                          <dd className="tabular-nums">{formatPesos(linea.monto)}</dd>
+                        </div>
+                      ))}
+                      <div
+                        className={`flex justify-between gap-3 border-t border-grafito-100 pt-1 font-semibold ${
+                          Math.abs(cuadre.diferencia) < 1 ? 'text-pasto-600' : 'text-tapita-600'
+                        }`}
+                      >
+                        <dt>
+                          {Math.abs(cuadre.diferencia) < 1
+                            ? 'Cierra: todo lo vendido tiene dueño'
+                            : 'No cierra: diferencia sin explicar'}
+                        </dt>
+                        <dd className="tabular-nums">{formatPesos(cuadre.diferencia)}</dd>
+                      </div>
+                    </dl>
+
+                    <dl className="mt-3 space-y-1 border-t border-grafito-100 pt-2 text-grafito-500">
+                      {cuadre.gastosSocios > 0.01 && (
+                        <div className="flex justify-between gap-3">
+                          <dt>
+                            De los porcentajes, gastos que bancaron los socios (pauta que el
+                            pozo no cubrió, etc.)
+                          </dt>
+                          <dd className="tabular-nums">−{formatPesos(cuadre.gastosSocios)}</dd>
+                        </div>
+                      )}
+                      {cuadre.sinDueno > 0.01 && (
+                        <div className="flex justify-between gap-3 text-tapita-600">
+                          <dt>Gastos sin nadie que los pague (tipo sin pagadores)</dt>
+                          <dd className="tabular-nums">{formatPesos(cuadre.sinDueno)}</dd>
+                        </div>
+                      )}
+                      <div className="flex justify-between gap-3">
+                        <dt>Facturado (con flete)</dt>
+                        <dd className="tabular-nums">{formatPesos(cuadre.facturado)}</dd>
+                      </div>
+                      <div className="flex justify-between gap-3">
+                        <dt>Cobrado a clientes</dt>
+                        <dd className="tabular-nums">{formatPesos(cuadre.cobrado)}</dd>
+                      </div>
+                      <div
+                        className={`flex justify-between gap-3 font-semibold ${
+                          cuadre.sinCobrar > 0.01 ? 'text-amber-600' : 'text-grafito-600'
+                        }`}
+                      >
+                        <dt>Sin cobrar todavía: cuenta como vendido pero no está en la caja</dt>
+                        <dd className="tabular-nums">{formatPesos(cuadre.sinCobrar)}</dd>
+                      </div>
+                    </dl>
+                  </details>
 
                   {/* El pozo. No es plata guardada esperando: es plata que ya
                       está invertida y se acumula. */}

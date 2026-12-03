@@ -548,6 +548,84 @@ export function cuentaTotal(cadena, pagos) {
 }
 
 /**
+ * A dónde fue cada peso vendido, sumando toda la historia.
+ *
+ * Es la cuenta para contestar «falta plata»: lo vendido se abre en todo lo que
+ * se lleva una parte —comisiones, gastos que salen de arriba, el material y la
+ * fabricación, el porcentaje de cada uno, el pozo— y las líneas tienen que
+ * sumar lo vendido. Aparte, lo que todavía no se cobró: plata que la cuenta da
+ * por ganada y que no está en la caja.
+ *
+ * @param meses  las filas de `finanzas_mensuales`
+ * @param cadena el resultado de `runReserve` sobre esas mismas filas
+ */
+export function cuadreTotal(meses, cadena) {
+  let vendido = 0
+  let comisiones = 0
+  let facturado = 0
+  let cobrado = 0
+  for (const fila of meses) {
+    vendido += num(fila.mercaderia) + num(fila.servicios)
+    comisiones += num(fila.comisiones)
+    facturado += num(fila.facturado)
+    cobrado += num(fila.cobrado)
+  }
+
+  let proporcionales = 0
+  let sinAsignar = 0
+  let gastosSocios = 0
+  let sinDueno = 0
+  const costo = new Map()
+  const porcentaje = new Map()
+
+  for (const reparto of cadena.values()) {
+    proporcionales += reparto.proporcionales
+    sinAsignar += reparto.sinAsignar
+    sinDueno += reparto.sinDueno
+    for (const item of reparto.aTerceros) {
+      costo.set('sin dueño', (costo.get('sin dueño') ?? 0) + item.monto)
+    }
+    for (const parte of reparto.partes) {
+      const p = porcentaje.get(parte.id) ?? { nombre: parte.nombre, monto: 0, reinversion: parte.es_reinversion }
+      p.monto += parte.bruto
+      porcentaje.set(parte.id, p)
+      for (const cargo of parte.cargos) {
+        if (cargo.porVenta) {
+          costo.set(parte.nombre, (costo.get(parte.nombre) ?? 0) - cargo.monto)
+        } else if (!parte.es_reinversion) {
+          gastosSocios += cargo.monto
+        }
+      }
+    }
+  }
+
+  const lineas = [
+    { concepto: 'Comisiones de vendedores', monto: comisiones },
+    { concepto: 'Gastos que salen de arriba (flete a nuestro cargo…)', monto: proporcionales },
+    ...[...costo].map(([nombre, monto]) => ({ concepto: `Material y fabricación → ${nombre}`, monto })),
+    ...[...porcentaje.values()].map((p) => ({
+      concepto: p.reinversion ? `${p.nombre} → al pozo` : `Porcentaje de ${p.nombre}`,
+      monto: p.monto,
+    })),
+    { concepto: 'Ganancia sin dueño (porcentajes que no suman 100)', monto: sinAsignar },
+  ].filter((linea) => Math.abs(linea.monto) >= CENTAVO)
+
+  const suma = lineas.reduce((acc, linea) => acc + linea.monto, 0)
+
+  return {
+    vendido,
+    lineas,
+    /* Tiene que dar cero: si no, hay plata que la cuenta no sabe dónde puso. */
+    diferencia: vendido - suma,
+    gastosSocios,
+    sinDueno,
+    facturado,
+    cobrado,
+    sinCobrar: facturado - cobrado,
+  }
+}
+
+/**
  * Cuánto pesa el pozo acumulado, medido en meses de gasto.
  *
  * Es la señal de que hay que invertir más. Un pozo de dos millones no dice
