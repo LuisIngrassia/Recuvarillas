@@ -16,6 +16,7 @@ import {
   deleteOrderItem,
   getOrder,
   nextState,
+  prevState,
   setOrderStatus,
   updateOrder,
 } from '../api/orders'
@@ -1000,6 +1001,7 @@ export default function OrderDetail() {
     <Async query={query}>
       {(order) => {
         const siguiente = nextState(order.estado)
+        const anterior = prevState(order.estado)
         const reciclado = order.tipo === 'reciclado'
         const entregado = order.estado === 'entregado'
         const anulado = order.estado === 'cancelado'
@@ -1043,6 +1045,30 @@ export default function OrderDetail() {
                   <Button variant="ghost" onClick={() => window.print()}>
                     Imprimir
                   </Button>
+                  {/* Para deshacer un paso dado sin querer. Pide confirmación
+                      porque volver de entregado mueve el stock. */}
+                  {anterior && (
+                    <Button
+                      variant="ghost"
+                      onClick={() => {
+                        const aviso =
+                          order.estado === 'entregado'
+                            ? ' La mercadería vuelve al stock.'
+                            : ''
+                        if (
+                          confirm(
+                            `¿Volver el pedido #${order.numero} a ${ORDER_STATE_LABELS[
+                              anterior
+                            ].toLowerCase()}?${aviso}`,
+                          )
+                        ) {
+                          advance(order, anterior)
+                        }
+                      }}
+                    >
+                      Volver a {ORDER_STATE_LABELS[anterior].toLowerCase()}
+                    </Button>
+                  )}
                   {siguiente && (
                     <Button onClick={() => advance(order, siguiente)}>
                       Pasar a {ORDER_STATE_LABELS[siguiente].toLowerCase()}

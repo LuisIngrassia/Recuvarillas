@@ -133,6 +133,19 @@ export function nextState(estado) {
 }
 
 /**
+ * El estado anterior del circuito, o null si es un presupuesto o está anulado.
+ *
+ * Es para deshacer un paso dado sin querer sin tener que anular y volver a
+ * cargar el pedido. Volver de entregado devuelve la mercadería al stock: eso lo
+ * hace el trigger de la base, igual que cuando se entrega.
+ */
+export function prevState(estado) {
+  const index = ORDER_FLOW.indexOf(estado)
+  if (index <= 0) return null
+  return ORDER_FLOW[index - 1]
+}
+
+/**
  * @param vista  'presupuestos' trae sólo los que todavía no se vendieron;
  *               'pedidos', todo lo demás. Sin vista, trae los dos.
  */
